@@ -4,7 +4,7 @@ A one-page planning tool: 8 pillars, 8 actions each, scored every month. Each pe
 
 | File | What it is |
 |---|---|
-| `index.html` | The app |
+| `index.html`, `app.js`, `style.css`, `icon.png` | The app |
 | `config.js` | Your Google client ID and the starting pillar names. The only file to edit |
 | `privacy.html` | Privacy policy, needed if you publish the Google app |
 
@@ -14,7 +14,7 @@ A one-page planning tool: 8 pillars, 8 actions each, scored every month. Each pe
 
 1. Sign in at https://github.com with a personal account, or create one.
 2. Click **+**, then **New repository**. Name it `harada-2027`, set it to **Public** and create it.
-3. Choose **uploading an existing file**, drag in all four files, then click **Commit changes**.
+3. Choose **uploading an existing file**, drag in all seven files, then click **Commit changes**.
 4. Go to **Settings > Pages**. Under **Source** pick **Deploy from a branch**, choose branch **main** and folder **/ (root)**, then **Save**.
 5. Wait up to 10 minutes, then open `https://YOUR-USERNAME.github.io/harada-2027/`.
 
@@ -46,6 +46,24 @@ Use your personal Google account. A work account may block this.
 4. Click **Import data** and load the export from your old chart.
 
 Your partner opens the same link, connects with their own Google account and starts with an empty chart.
+
+## Changing the app safely
+
+Never change the live site first. Use a second repository named `harada-2027-test` (the name must end in `-test`). It shows a TEST label and uses its own browser copy and its own Drive file, `harada-2027-test.json`, so it cannot touch real charts. The same client ID works for both.
+
+1. Upload the changed files to `harada-2027-test` and wait until the change is visible.
+2. Check on a computer and on a phone:
+   - Connect Google Drive works
+   - An edit shows "Saved in Google Drive"
+   - Reload: the edit is still there
+   - Import an export from your live chart: everything shows correctly
+   - Score, spotlight and Next work
+3. Upload exactly the same files to `harada-2027`.
+4. Open the live site and check that your own chart loads.
+
+**Undo a bad update:** open the previous version of the file under **Commits**, download it and upload it again.
+
+**For whoever changes the code:** if the data format changes, raise `VER` in `app.js` and the version in `dataJSON`, and keep `norm` able to read every older version. Pages with a lower `VER` refuse to overwrite newer data. Raise the `?v=` numbers in `index.html` with each update so browsers load the new files.
 
 ## Good to know
 
