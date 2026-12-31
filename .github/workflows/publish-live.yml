@@ -1,0 +1,120 @@
+# Runs only when you press "Run workflow". Pressing it is your approval:
+# it takes what is on the test site now, runs all checks again, and puts it live.
+name: Publish to LIVE
+
+on:
+  workflow_dispatch:
+    inputs:
+      restore:
+        description: 'Leave empty to publish the test site. To go back, type an earlier label, e.g. live-20270105-1830'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-site
+  cancel-in-progress: false
+
+env:
+  TEST_REPO: ${{ github.repository_owner }}/harada-2027-test
+  TEST_SITE: https://${{ github.repository_owner }}.github.io/harada-2027-test
+  RESTORE: ${{ inputs.restore }}
+
+jobs:
+  check:
+    name: Automated checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+    steps:
+      - name: Get the version that is live now
+        uses: actions/checkout@v7
+        with:
+          path: live
+          fetch-depth: 0
+      - name: Get the tested version
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.TEST_REPO }}
+          path: tested
+      - name: Pick the version to publish
+        id: pick
+        run: |
+          mkdir new
+          if [ -n "$RESTORE" ]; then
+            if ! [[ "$RESTORE" =~ ^live-[0-9]{8}-[0-9]{4}$ ]] || ! git -C live rev-parse -q --verify "refs/tags/$RESTORE" > /dev/null; then
+              echo "::error::There is no earlier version with the label $RESTORE. The labels are listed under Tags in this repository."; exit 1
+            fi
+            git -C live archive "$RESTORE" | tar -x -C new
+            echo "version=$RESTORE" >> "$GITHUB_OUTPUT"
+          else
+            for f in index.html app.js style.css icon.png config.js privacy.html; do
+              curl -fsSL --retry 3 "$TEST_SITE/$f?check=$GITHUB_RUN_ID" -o /tmp/online || { echo "::error::The test site is not reachable."; exit 1; }
+              cmp -s /tmp/online "tested/$f" || { echo "::error::The test site does not show the latest version yet ($f differs). Check that the last run in harada-2027-test is green, wait 10 minutes and try again."; exit 1; }
+            done
+            cp tested/{index.html,app.js,style.css,icon.png,config.js,privacy.html,README.md} new/
+            echo "version=$(git -C tested rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Install the test browser
+        run: |
+          pip install --quiet -r tested/tests/requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Run the checks
+        run: python tested/tests/run_tests.py --new new --live live --report report --only "$([ -n "$RESTORE" ] && echo basic || echo all)"
+      - name: Keep the report and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: report-and-screenshots
+          path: report
+          if-no-files-found: ignore
+      - name: Collect the website files
+        run: |
+          mkdir site
+          cp new/{index.html,app.js,style.css,icon.png,config.js,privacy.html} site/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - uses: actions/upload-artifact@v7
+        with:
+          name: new-version
+          path: new
+
+  publish:
+    name: Update the live site
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: new-version
+          path: /tmp/new
+      - id: deploy
+        uses: actions/deploy-pages@v5
+      - name: Save this version with a label, so you can go back to it
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          label="live-$(TZ=Europe/Brussels date +%Y%m%d-%H%M)"
+          cp /tmp/new/{index.html,app.js,style.css,icon.png,config.js,privacy.html,README.md} .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html app.js style.css icon.png config.js privacy.html README.md
+          git diff --cached --quiet || git commit -q -m "Live: $label (from $VERSION)"
+          git tag "$label"
+          git push -q origin HEAD:main "$label"
+          echo "### ✅ Live now, saved as \`$label\`" >> "$GITHUB_STEP_SUMMARY"
