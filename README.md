@@ -1,12 +1,14 @@
 # 2027 Harada chart
 
-A one-page planning tool: 8 pillars, 8 actions each, scored every month. Each person's chart is saved as `harada-2027.json` in their own Google Drive. There is no server.
+A one-page planning tool: 8 pillars, 8 actions each, scored every month. Each person can have several charts, and each chart is a separate file in their own Google Drive. There is no server.
 
 | File | What it is |
 |---|---|
 | `index.html`, `app.js`, `style.css`, `icon.png` | The app |
-| `config.js` | Your Google client ID and the starting pillar names. The only file to edit |
-| `privacy.html` | Privacy policy, needed if you publish the Google app |
+| `tests/` | Automated checks (only in the test repository) |
+| `.github/workflows/` | The pipeline |
+| `config.js` | Your Google client ID, the address of the connection log and the starting pillar names. The only file to edit |
+| `privacy.html` | Privacy policy. It describes the connection log, so change it if you turn the log off |
 
 **This repository is public. Never upload your own chart, an exported `.json` file or an older version of the chart with entries in it.**
 
@@ -14,7 +16,7 @@ A one-page planning tool: 8 pillars, 8 actions each, scored every month. Each pe
 
 1. Sign in at https://github.com with a personal account, or create one.
 2. Click **+**, then **New repository**. Name it `harada-2027`, set it to **Public** and create it.
-3. Choose **uploading an existing file**, drag in all seven files, then click **Commit changes**.
+3. Choose **uploading an existing file**, drag in the seven files `index.html`, `app.js`, `style.css`, `icon.png`, `config.js`, `privacy.html` and `README.md`, then click **Commit changes**.
 4. Go to **Settings > Pages**. Under **Source** pick **Deploy from a branch**, choose branch **main** and folder **/ (root)**, then **Save**.
 5. Wait up to 10 minutes, then open `https://YOUR-USERNAME.github.io/harada-2027/`.
 
@@ -47,29 +49,73 @@ Use your personal Google account. A work account may block this.
 
 Your partner opens the same link, connects with their own Google account and starts with an empty chart.
 
-## Changing the app safely
+## Part 4: connection log (optional)
 
-Never change the live site first. Use a second repository named `harada-2027-test` (the name must end in `-test`). It shows a TEST label and uses its own browser copy and its own Drive file, `harada-2027-test.json`, so it cannot touch real charts. The same client ID works for both.
+Keeps one row per email address in a private Google Sheet of yours: site (live or test), number of charts, first and last connection. Never titles or content. The script is in `connection-log-script.txt`, which does not need to be on GitHub.
 
-1. Upload the changed files to `harada-2027-test` and wait until the change is visible.
-2. Check on a computer and on a phone:
-   - Connect Google Drive works
-   - An edit shows "Saved in Google Drive"
-   - Reload: the edit is still there
-   - Import an export from your live chart: everything shows correctly
-   - Score, spotlight and Next work
-3. Upload exactly the same files to `harada-2027`.
-4. Open the live site and check that your own chart loads.
+1. Create a new Google Sheet with your personal account, for example `Harada connections`. Do not share it.
+2. In that sheet, open **Extensions > Apps Script**. Delete what is there, paste the whole script and save.
+3. Click **Deploy > New deployment**. Next to **Select type**, choose **Web app**.
+4. **Execute as:** Me. **Who has access:** Anyone (not "Anyone with Google account"). Click **Deploy** and allow access. Google warns that the app is not verified: it is your own script, so choose **Advanced** and continue.
+5. Copy the **Web app URL**, which ends in `/exec`. Open it in your browser: you should see "The connection log is running."
+6. Paste it between the quotes after `LOG_URL:` in `config.js` on GitHub and commit.
 
-**Undo a bad update:** open the previous version of the file under **Commits**, download it and upload it again.
+Good to know:
+- A row is written when someone connects, at most once a day, or when their number of charts changes.
+- People see a notice before they connect, and the privacy page explains the log.
+- The address is visible in the public code, so someone could send fake rows. The script rejects anything that is not an email address and a number, and stops at 500 rows.
+- If you change the script later, use **Deploy > Manage deployments**, edit the existing one and pick a new version. The address then stays the same.
+- To stop logging, empty `LOG_URL` and remove the paragraph about the log from `privacy.html`.
 
-**For whoever changes the code:** if the data format changes, raise `VER` in `app.js` and the version in `dataJSON`, and keep `norm` able to read every older version. Pages with a lower `VER` refuse to overwrite newer data. Raise the `?v=` numbers in `index.html` with each update so browsers load the new files.
+## How it stores charts
+
+- **File names:** `Harada 2027 - TITLE.json`. A chart made before there were several charts keeps the name `harada-2027.json` until it is renamed. The test site uses `Harada 2027 TEST - TITLE.json`.
+- **Deleting** a chart moves its file to the bin of Google Drive.
+- **Change log:** the last 1000 changes per chart, saved in the chart's own file. Edits to the same field within 10 minutes count as one change.
+- **Stars and action plans:** one star per pillar per month, with a free-text plan and a result (reached or not reached). A star from the version with permanent stars is placed in both December 2026 and January 2027.
+
+## How changes go live
+
+```
+change in harada-2027-test  ->  automated checks  ->  test site  ->  you try it  ->  "Publish to LIVE"  ->  checks again  ->  live site
+```
+
+1. **Every change goes into `harada-2027-test`.** The checks start by themselves (tab **Actions**, a few minutes). Only if all of them pass, the test site is updated. If one fails, the test site keeps the old version and GitHub emails you.
+2. **Try it** on https://YOUR-USERNAME.github.io/harada-2027-test/, on a computer and a phone.
+3. **Approve:** in the repository `harada-2027`, open **Actions > Publish to LIVE > Run workflow**. This is the approval. It takes exactly what is on the test site, runs all checks again, including the upgrade of a chart from the version that is live now, and only then updates the live site.
+
+Each live version gets a label such as `live-20270105-1830`.
+
+**Go back to an earlier version:** run **Publish to LIVE** and type the label. This is refused if the earlier version cannot read charts saved by the current one.
+
+**Never upload files to `harada-2027` directly.** They would not go live, and the next publish replaces them.
+
+### What the checks cover
+
+`tests/run_tests.py` runs a real browser against a simulated Google Drive: saving, upgrading, several charts, two accounts, conflicts, lost connections, action plans, the change log, the connection log, security and the phone layout. It never touches a real Drive or the real log, and it uses invented charts only. Each run has a report with screenshots at the bottom of its page under **Actions**.
+
+What it cannot check is the real Google sign-in. That is why step 2 stays necessary.
+
+Run it on your own computer: `pip install -r tests/requirements.txt`, `playwright install chromium`, then `python tests/run_tests.py --new . --live ../harada-2027`.
+
+**For whoever changes the code**
+- If the data format changes, raise `VER` in `app.js` and the version in `dataJSON`, keep `norm` able to read every older version, and add a sample to `tests/make_samples.py`.
+- Raise the `?v=` numbers in `index.html` when `app.js` or `style.css` changes.
+- Add a check for every new feature and for every bug that was found.
+
+### Setting up the pipeline (once)
+
+1. In both repositories: **Settings > Pages > Source: GitHub Actions**.
+2. `harada-2027-test` needs the folder `tests` and the file `.github/workflows/test-site.yml`.
+3. `harada-2027` needs the file `.github/workflows/publish-live.yml`.
+
+GitHub's upload box skips folders that start with a dot. Create the two workflow files with **Add file > Create new file** and type the full name, including `.github/workflows/`.
 
 ## Good to know
 
 - **Sign-in lasts about an hour.** After that, click **Reconnect**. Edits made in between are kept in the browser.
 - **In test mode, Google asks for permission again every 7 days.** To stop that, go to **Audience > Publish app**. If the button is greyed out, complete the **Branding** page first: home page `https://YOUR-USERNAME.github.io/harada-2027/`, privacy policy `https://YOUR-USERNAME.github.io/harada-2027/privacy.html`, authorized domain `YOUR-USERNAME.github.io`. Some people report the button stays grey anyway. The app keeps working in test mode.
-- **Older versions:** in Google Drive, right-click `harada-2027.json` and look for **Manage versions** under **File information**. Google keeps older versions for a limited time.
+- **Older versions:** in Google Drive, right-click the file of the chart and look for **Manage versions** under **File information**. Google keeps older versions for a limited time.
 
 ## If something goes wrong
 
