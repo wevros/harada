@@ -1,5 +1,7 @@
 # Runs only when you press "Run workflow". Pressing it is your approval:
 # it takes what is on the test site now, runs all checks again, and puts it live.
+# Security: every building block is fixed to one exact version, the checks run without any
+# rights to change something, and the published files never pass through the machine that ran the checks.
 name: Publish to LIVE
 
 on:
@@ -10,8 +12,7 @@ on:
         required: false
         default: ''
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: live-site
@@ -23,23 +24,30 @@ env:
   RESTORE: ${{ inputs.restore }}
 
 jobs:
-  check:
-    name: Automated checks
+  package:
+    name: Pick the version to publish
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.pick.outputs.version }}
+      tested: ${{ steps.tested.outputs.commit }}
     steps:
       - name: Get the version that is live now
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: live
+          persist-credentials: false
           fetch-depth: 0
       - name: Get the tested version
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ env.TEST_REPO }}
           path: tested
+          persist-credentials: false
+          repository: ${{ env.TEST_REPO }}
+      - id: tested
+        run: echo "commit=$(git -C tested rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Pick the version to publish
         id: pick
         run: |
@@ -58,38 +66,65 @@ jobs:
             cp tested/{index.html,app.js,style.css,icon.png,config.js,privacy.html,README.md} new/
             echo "version=$(git -C tested rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-python@v7
+      - run: |
+          mkdir site
+          cp new/{index.html,app.js,style.css,icon.png,config.js,privacy.html} site/
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: new-version
+          path: new
+
+  check:
+    name: Automated checks
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Get the version that is live now
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: live
+          persist-credentials: false
+      - name: Get the checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tested
+          persist-credentials: false
+          repository: ${{ env.TEST_REPO }}
+          ref: ${{ needs.package.outputs.tested }}
+      - name: Get the version to publish
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: new-version
+          path: new
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - name: Install the test browser
         run: |
-          pip install --quiet -r tested/tests/requirements.txt
+          pip install --quiet --require-hashes --only-binary :all: -r tested/tests/requirements.txt
           python -m playwright install --with-deps chromium
       - name: Run the checks
         run: python tested/tests/run_tests.py --new new --live live --report report --only "$([ -n "$RESTORE" ] && echo basic || echo all)"
       - name: Keep the report and screenshots
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: report-and-screenshots
           path: report
           if-no-files-found: ignore
-      - name: Collect the website files
-        run: |
-          mkdir site
-          cp new/{index.html,app.js,style.css,icon.png,config.js,privacy.html} site/
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: site
-      - uses: actions/upload-artifact@v7
-        with:
-          name: new-version
-          path: new
+          retention-days: 30
 
   publish:
     name: Update the live site
-    needs: check
+    needs: [package, check]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       pages: write
@@ -98,16 +133,16 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: new-version
           path: /tmp/new
       - id: deploy
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       - name: Save this version with a label, so you can go back to it
         env:
-          VERSION: ${{ needs.check.outputs.version }}
+          VERSION: ${{ needs.package.outputs.version }}
         run: |
           label="live-$(TZ=Europe/Brussels date +%Y%m%d-%H%M)"
           cp /tmp/new/{index.html,app.js,style.css,icon.png,config.js,privacy.html,README.md} .
