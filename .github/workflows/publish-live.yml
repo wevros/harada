@@ -19,8 +19,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TEST_REPO: ${{ github.repository_owner }}/harada-2027-test
-  TEST_SITE: https://${{ github.repository_owner }}.github.io/harada-2027-test
+  # the test repository has the same name as this one, with -test behind it
+  TEST_REPO: ${{ github.repository }}-test
+  TEST_SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}-test
   RESTORE: ${{ inputs.restore }}
 
 jobs:
@@ -63,7 +64,7 @@ jobs:
           else
             for f in $(cat tested/site-files.txt); do
               curl -fsSL --retry 3 "$TEST_SITE/$f?check=$GITHUB_RUN_ID" -o /tmp/online || { echo "::error::The test site is not reachable."; exit 1; }
-              cmp -s /tmp/online "tested/$f" || { echo "::error::The test site does not show the latest version yet ($f differs). Check that the last run in harada-2027-test is green, wait 10 minutes and try again."; exit 1; }
+              cmp -s /tmp/online "tested/$f" || { echo "::error::The test site does not show the latest version yet ($f differs). Check that the last run in the test repository is green, wait 10 minutes and try again."; exit 1; }
             done
             (cd tested && xargs -a site-files.txt cp --parents -t ../new && cp README.md site-files.txt ../new/)
             echo "version=$(git -C tested rev-parse HEAD)" >> "$GITHUB_OUTPUT"
