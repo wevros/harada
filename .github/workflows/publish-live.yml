@@ -57,18 +57,21 @@ jobs:
               echo "::error::There is no earlier version with the label $RESTORE. The labels are listed under Tags in this repository."; exit 1
             fi
             git -C live archive "$RESTORE" | tar -x -C new
+            # versions from before this list existed
+            [ -f new/site-files.txt ] || printf '%s\n' index.html app.js style.css icon.png config.js privacy.html > new/site-files.txt
             echo "version=$RESTORE" >> "$GITHUB_OUTPUT"
           else
-            for f in index.html app.js style.css icon.png config.js privacy.html; do
+            for f in $(cat tested/site-files.txt); do
               curl -fsSL --retry 3 "$TEST_SITE/$f?check=$GITHUB_RUN_ID" -o /tmp/online || { echo "::error::The test site is not reachable."; exit 1; }
               cmp -s /tmp/online "tested/$f" || { echo "::error::The test site does not show the latest version yet ($f differs). Check that the last run in harada-2027-test is green, wait 10 minutes and try again."; exit 1; }
             done
-            cp tested/{index.html,app.js,style.css,icon.png,config.js,privacy.html,README.md} new/
+            (cd tested && xargs -a site-files.txt cp --parents -t ../new && cp README.md site-files.txt ../new/)
             echo "version=$(git -C tested rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           fi
       - run: |
           mkdir site
-          cp new/{index.html,app.js,style.css,icon.png,config.js,privacy.html} site/
+          grep -qvE '^([a-z0-9-]+/)*[a-z0-9-]+\.(html|js|css|png)$' new/site-files.txt && { echo "::error::site-files.txt contains something that is not a website file."; exit 1; }
+          (cd new && xargs -a site-files.txt cp --parents -t ../site)
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
@@ -145,10 +148,11 @@ jobs:
           VERSION: ${{ needs.package.outputs.version }}
         run: |
           label="live-$(TZ=Europe/Brussels date +%Y%m%d-%H%M)"
-          cp /tmp/new/{index.html,app.js,style.css,icon.png,config.js,privacy.html,README.md} .
+          if [ -f site-files.txt ]; then xargs -a site-files.txt rm -f; fi
+          (cd /tmp/new && xargs -a site-files.txt cp --parents -t "$GITHUB_WORKSPACE" && cp README.md site-files.txt "$GITHUB_WORKSPACE")
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add index.html app.js style.css icon.png config.js privacy.html README.md
+          git add -A -- . ':!.github'
           git diff --cached --quiet || git commit -q -m "Live: $label (from $VERSION)"
           git tag "$label"
           git push -q origin HEAD:main "$label"
